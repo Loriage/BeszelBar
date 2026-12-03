@@ -46,13 +46,12 @@ struct AlertMenuRowView: View {
     }
 
     private var alertIcon: String {
-        guard let metric = alert.metric?.lowercased() else { return "exclamationmark.triangle" }
-        switch metric {
+        switch alert.displayMetric.lowercased() {
         case "cpu": return "cpu"
         case "memory", "mem": return "memorychip"
         case "disk": return "internaldrive"
         case "temperature", "temp": return "thermometer.high"
-        case "network": return "network"
+        case "network", "bandwidth": return "network"
         default: return "exclamationmark.triangle"
         }
     }
