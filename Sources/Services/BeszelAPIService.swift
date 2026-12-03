@@ -65,15 +65,17 @@ actor BeszelAPIService: BeszelServing {
     func currentEndpoint() async -> URL? { await connection.currentEndpoint }
 
     private func getValidToken() async throws -> String {
-        if let currentToken = authToken {
+        if let currentToken = authToken, !TokenExpiry.needsRenewal(currentToken) {
             return currentToken
         }
 
         if let authenticationTask { return try await authenticationTask.value }
         let credential = instance.credential
         guard !credential.isEmpty else { throw URLError(.userAuthenticationRequired) }
+        // A pasted token works only until it expires, so renew the newest token we hold.
+        let newestToken = authToken ?? credential
         let task = Task {
-            if isJWT(credential) { return try await refreshToken(currentToken: credential) }
+            if isJWT(credential) { return try await refreshToken(currentToken: newestToken) }
             return try await loginWithPassword(password: credential)
         }
         authenticationTask = task
@@ -329,5 +331,31 @@ enum BeszelAPIError: LocalizedError {
             default: return "The hub could not complete the request (HTTP \(statusCode))."
             }
         }
+    }
+}
+
+/// Reads a PocketBase token's `exp` claim. A Beszel hub gives user tokens a few days, and it does
+/// not answer an expired token with 401 on list calls: it answers 200 with an empty list. So the
+/// app must renew a token before it expires, or it silently sees no systems and the graphs stop.
+enum TokenExpiry {
+    /// Renew this long before the token expires.
+    static let margin: TimeInterval = 3600
+
+    /// The token's expiry, or nil when it carries no readable `exp`.
+    static func expiry(of token: String) -> Date? {
+        let parts = token.split(separator: ".")
+        guard parts.count == 3 else { return nil }
+        var payload = parts[1].replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        payload += String(repeating: "=", count: (4 - payload.count % 4) % 4)
+        guard let data = Data(base64Encoded: payload),
+              let claims = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let exp = claims["exp"] as? Double else { return nil }
+        return Date(timeIntervalSince1970: exp)
+    }
+
+    /// True when the token expires within `margin` of `now`. A token without `exp` is kept.
+    static func needsRenewal(_ token: String, now: Date = Date()) -> Bool {
+        guard let expiry = expiry(of: token) else { return false }
+        return expiry.timeIntervalSince(now) < margin
     }
 }
