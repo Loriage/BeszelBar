@@ -220,6 +220,57 @@ struct InstanceRow: View {
     }
 }
 
+private struct CustomHeadersSection: View {
+    @Binding var headers: [CustomHeader]
+
+    static let errorMessage = "Enter a valid name and a value for each custom header. Names cannot repeat, or be Authorization, Host or Content-Length."
+
+    var body: some View {
+        Section {
+            ForEach(headers) { header in
+                HStack {
+                    TextField("Header name", text: text(\.name, of: header.id), prompt: Text("Header name"))
+                    SecureField("Value", text: text(\.value, of: header.id), prompt: Text("Value"))
+                    Button {
+                        headers.removeAll { $0.id == header.id }
+                    } label: {
+                        Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Remove Header")
+                    .accessibilityLabel("Remove Header")
+                }
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+            }
+            Button("Add Header") { headers.append(CustomHeader()) }
+        } header: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Custom HTTP Headers")
+                Text("Sent with every request to this hub, e.g. for Cloudflare Access.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // Looked up by id: a removed row's field can still read or write its binding.
+    private func text(_ field: WritableKeyPath<CustomHeader, String>, of id: UUID) -> Binding<String> {
+        Binding {
+            headers.first { $0.id == id }?[keyPath: field] ?? ""
+        } set: { value in
+            guard let index = headers.firstIndex(where: { $0.id == id }) else { return }
+            headers[index][keyPath: field] = value
+        }
+    }
+
+    /// Nil if a header cannot be sent; rows left completely empty are ignored.
+    static func validated(_ rows: [CustomHeader]) -> [String: String]? {
+        let filled = rows.filter { !$0.name.isEmpty || !$0.value.isEmpty }
+        let headers = CustomHeader.normalized(filled)
+        return headers.count == filled.count ? headers : nil
+    }
+}
+
 struct AddHubSheet: View {
     var appState: AppState
     @Environment(\.dismiss) var dismiss
@@ -229,6 +280,7 @@ struct AddHubSheet: View {
     @State private var fallbackURL = ""
     @State private var email = ""
     @State private var password = ""
+    @State private var customHeaders: [CustomHeader] = []
     @State private var isLoading = false
     @State private var saveTask: Task<Void, Never>?
     @State private var errorMessage: String?
@@ -260,9 +312,11 @@ struct AddHubSheet: View {
                 SecureField("Password", text: $password)
                     .textFieldStyle(.roundedBorder)
                     .textContentType(.password)
+
+                CustomHeadersSection(headers: $customHeaders)
             }
             .formStyle(.grouped)
-            .scrollDisabled(true)
+            .scrollDisabled(customHeaders.isEmpty)
             .disabled(isLoading)
 
             Text("The secondary URL must point to the same Beszel hub. It is used automatically if the primary URL is unreachable.")
@@ -300,7 +354,7 @@ struct AddHubSheet: View {
             }
             .padding()
         }
-        .frame(width: 450, height: 420)
+        .frame(width: 450, height: customHeaders.isEmpty ? 525 : 605)
         .onDisappear { saveTask?.cancel() }
     }
 
@@ -315,6 +369,11 @@ struct AddHubSheet: View {
             return
         }
         let cleanFallbackURL = HubURL.normalized(fallbackURL) ?? ""
+        guard let headers = CustomHeadersSection.validated(customHeaders) else {
+            errorMessage = CustomHeadersSection.errorMessage
+            isLoading = false
+            return
+        }
 
         saveTask = Task {
             do {
@@ -323,7 +382,8 @@ struct AddHubSheet: View {
                     url: cleanURL,
                     email: email,
                     credential: password,
-                    fallbackURL: cleanFallbackURL
+                    fallbackURL: cleanFallbackURL,
+                    customHeaders: headers
                 )
 
                 let service = BeszelAPIService(instance: testInstance)
@@ -331,7 +391,8 @@ struct AddHubSheet: View {
                 try Task.checkCancellation()
 
                 await MainActor.run {
-                    let instance = Instance(name: name, url: cleanURL, email: email, credential: password, fallbackURL: cleanFallbackURL)
+                    let instance = Instance(name: name, url: cleanURL, email: email, credential: password, fallbackURL: cleanFallbackURL,
+                                            customHeaders: headers)
                     appState.addInstance(instance)
                     dismiss()
                 }
@@ -357,6 +418,8 @@ struct EditHubSheet: View {
     @State private var fallbackURL: String
     @State private var email: String
     @State private var password: String
+    @State private var customHeaders: [CustomHeader]
+    @State private var savedHeaders: [String: String]
     @State private var isLoading = false
     @State private var saveTask: Task<Void, Never>?
     @State private var errorMessage: String?
@@ -364,11 +427,14 @@ struct EditHubSheet: View {
     init(appState: AppState, instance: Instance) {
         self.appState = appState
         self.instance = instance
+        let saved = appState.instanceWithCredential(instance)
         _name = State(initialValue: instance.name)
         _url = State(initialValue: instance.url)
         _fallbackURL = State(initialValue: instance.fallbackURL)
         _email = State(initialValue: instance.email)
-        _password = State(initialValue: appState.instanceWithCredential(instance).credential)
+        _password = State(initialValue: saved.credential)
+        _customHeaders = State(initialValue: CustomHeader.list(saved.customHeaders ?? [:]))
+        _savedHeaders = State(initialValue: saved.customHeaders ?? [:])
     }
 
     var body: some View {
@@ -395,9 +461,11 @@ struct EditHubSheet: View {
 
                 SecureField("Password", text: $password)
                     .textFieldStyle(.roundedBorder)
+
+                CustomHeadersSection(headers: $customHeaders)
             }
             .formStyle(.grouped)
-            .scrollDisabled(true)
+            .scrollDisabled(customHeaders.isEmpty)
             .disabled(isLoading)
 
             Text("The secondary URL must point to the same Beszel hub. It is used automatically if the primary URL is unreachable.")
@@ -436,7 +504,7 @@ struct EditHubSheet: View {
             }
             .padding()
         }
-        .frame(width: 450, height: 440)
+        .frame(width: 450, height: customHeaders.isEmpty ? 545 : 625)
         .onDisappear { saveTask?.cancel() }
     }
 
@@ -451,6 +519,13 @@ struct EditHubSheet: View {
             return
         }
         let cleanFallbackURL = HubURL.normalized(fallbackURL) ?? ""
+        guard let headers = CustomHeadersSection.validated(customHeaders) else {
+            errorMessage = CustomHeadersSection.errorMessage
+            isLoading = false
+            return
+        }
+        // Unchanged headers stay as stored, even if the Keychain could not be read.
+        let changedHeaders = headers == savedHeaders ? nil : headers
 
         saveTask = Task {
             do {
@@ -459,7 +534,8 @@ struct EditHubSheet: View {
                     url: cleanURL,
                     email: email,
                     credential: password.isEmpty ? appState.instanceWithCredential(instance).credential : password,
-                    fallbackURL: cleanFallbackURL
+                    fallbackURL: cleanFallbackURL,
+                    customHeaders: changedHeaders ?? appState.instanceWithCredential(instance).customHeaders
                 )
 
                 let service = BeszelAPIService(instance: testInstance)
@@ -472,6 +548,7 @@ struct EditHubSheet: View {
                     updated.url = cleanURL
                     updated.fallbackURL = cleanFallbackURL
                     updated.email = email
+                    updated.customHeaders = changedHeaders
                     if !password.isEmpty {
                         updated.credential = password
                     }
@@ -538,7 +615,7 @@ struct GeneralView: View {
                 .padding(.vertical, 12)
 
                 Divider().padding(.horizontal, 20)
-                SystemPermissionsSettings(instances: appState.instances)
+                SystemPermissionsSettings(appState: appState)
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -568,13 +645,13 @@ struct GeneralView: View {
 }
 
 private struct SystemPermissionsSettings: View {
-    let instances: [Instance]
+    let appState: AppState
     @State private var requestTask: Task<Void, Never>?
     @State private var isRequesting = false
     @State private var result: LocalizedStringKey?
 
     private var endpoints: [URL] {
-        Array(Set(instances.flatMap { [$0.url, $0.fallbackURL] }.compactMap(HubURL.baseURL)))
+        Array(Set(appState.instances.flatMap { [$0.url, $0.fallbackURL] }.compactMap(HubURL.baseURL)))
             .sorted { $0.absoluteString < $1.absoluteString }
     }
 
@@ -615,7 +692,14 @@ private struct SystemPermissionsSettings: View {
         requestTask = Task { @MainActor in
             defer { isRequesting = false; requestTask = nil }
             // Probe both addresses directly: a cached fallback must not skip the LAN.
-            // Health requests require no credentials and do not change hub data.
+            // Health requests require no credentials and do not change hub data, but
+            // a reverse proxy in front of the hub may still need its custom headers.
+            var headers: [URL: [String: String]] = [:]
+            for instance in appState.instances.map({ appState.instanceWithCredential($0) }) {
+                for url in [instance.url, instance.fallbackURL].compactMap(HubURL.baseURL) {
+                    headers[url, default: [:]].merge(instance.customHeaders ?? [:]) { first, _ in first }
+                }
+            }
             let configuration = URLSessionConfiguration.ephemeral
             configuration.waitsForConnectivity = false
             let session = URLSession(configuration: configuration)
@@ -626,7 +710,7 @@ private struct SystemPermissionsSettings: View {
                 let request = URLRequest(url: url.appendingPathComponent("api/health"),
                     cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
                 do {
-                    _ = try await session.data(for: request)
+                    _ = try await CustomHeader.send(request, adding: headers[url] ?? [:], in: session)
                 } catch {
                     allReachable = false
                 }

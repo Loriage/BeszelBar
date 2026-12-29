@@ -178,6 +178,67 @@ final class KeychainServiceTests: XCTestCase {
         XCTAssertEqual(relaunched.loadCredential(for: "hub-b"), "fixture-b")
         XCTAssertEqual(relaunched.loadCredential(for: "hub-c"), "fixture-c")
     }
+
+    @MainActor
+    func testCustomHeadersPersistInTheVaultAndAreRemovedWithTheHub() {
+        let suite = "BeszelBarTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let keychain = FakeKeychainClient()
+        func launch() -> AppState {
+            AppState(storage: StorageManager(defaults: defaults), credentials: KeychainService(keychain: keychain),
+                     serviceFactory: { TestService(name: $0.name) })
+        }
+        var hub = Instance(name: "A", url: "https://a.example", email: "", credential: "fixture-a",
+                           customHeaders: ["X-Proxy": "header-a"])
+        let state = launch()
+        state.addInstance(hub)
+        XCTAssertNil(state.instances[0].customHeaders)
+        XCTAssertEqual(Set(keychain.items.keys), [vaultAccount])
+
+        let relaunched = launch()
+        XCTAssertEqual(relaunched.instanceWithCredential(relaunched.instances[0]).customHeaders, ["X-Proxy": "header-a"])
+        hub.customHeaders = ["X-Proxy": "header-b"]
+        relaunched.updateInstance(hub)
+        XCTAssertEqual(launch().instanceWithCredential(hub).customHeaders, ["X-Proxy": "header-b"])
+        hub.customHeaders = [:]
+        relaunched.updateInstance(hub)
+        XCTAssertNil(launch().instanceWithCredential(hub).customHeaders)
+        XCTAssertEqual(launch().instanceWithCredential(hub).credential, "fixture-a")
+
+        hub.customHeaders = ["X-Proxy": "header-c"]
+        relaunched.updateInstance(hub)
+        relaunched.removeInstance(hub)
+        XCTAssertNil(launch().instanceWithCredential(hub).customHeaders)
+        XCTAssertFalse(String(decoding: keychain.items[vaultAccount]!, as: UTF8.self).contains("header-c"))
+    }
+
+    @MainActor
+    func testEditingWithoutHeaderChangesKeepsStoredHeadersEvenIfTheyCouldNotBeRead() {
+        let suite = "BeszelBarTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let keychain = FakeKeychainClient()
+        func launch() -> AppState {
+            AppState(storage: StorageManager(defaults: defaults), credentials: KeychainService(keychain: keychain),
+                     serviceFactory: { TestService(name: $0.name) })
+        }
+        launch().addInstance(Instance(name: "A", url: "https://a.example", email: "", credential: "fixture-a",
+                                      customHeaders: ["X-Proxy": "header-a"]))
+
+        keychain.readFailures[vaultAccount] = errSecInteractionNotAllowed
+        let state = launch()
+        var edited = state.instances[0]
+        XCTAssertNil(state.instanceWithCredential(edited).customHeaders)
+        keychain.readFailures.removeAll()
+        edited.name = "Renamed"
+        state.updateInstance(edited)
+
+        let relaunched = launch()
+        XCTAssertEqual(relaunched.instances[0].name, "Renamed")
+        XCTAssertEqual(relaunched.instanceWithCredential(edited).customHeaders, ["X-Proxy": "header-a"])
+        XCTAssertEqual(relaunched.instanceWithCredential(edited).credential, "fixture-a")
+    }
 }
 
 private final class FakeKeychainClient: KeychainClient {
