@@ -30,8 +30,8 @@ struct CustomHeader: Identifiable {
     var name = ""
     var value = ""
 
-    // Set by URLSession for each address; a custom value would break the request.
-    private static let reservedNames: Set<String> = ["host", "content-length"]
+    // Set by the app or URLSession; a custom value could never work.
+    private static let reservedNames: Set<String> = ["authorization", "host", "content-length"]
     private static let nameCharacters = CharacterSet(charactersIn:
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&'*+-.^_`|~")
 
@@ -39,19 +39,23 @@ struct CustomHeader: Identifiable {
         headers.sorted { $0.key < $1.key }.map { CustomHeader(name: $0.key, value: $0.value) }
     }
 
-    /// Drops unusable headers, and names repeated with a different case.
+    /// Drops unusable or incomplete headers, and names repeated with a different case.
     static func normalized(_ headers: [CustomHeader]) -> [String: String] {
         var seen = reservedNames
         var result: [String: String] = [:]
         for header in headers {
             let name = header.name.trimmingCharacters(in: .whitespacesAndNewlines)
             let value = header.value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty, name.unicodeScalars.allSatisfy(nameCharacters.contains),
+            guard !name.isEmpty, !value.isEmpty, name.unicodeScalars.allSatisfy(nameCharacters.contains),
                   value.rangeOfCharacter(from: .controlCharacters) == nil,
                   seen.insert(name.lowercased()).inserted else { continue }
             result[name] = value
         }
         return result
+    }
+
+    static func send(_ request: URLRequest, adding headers: [String: String], in session: URLSession) async throws -> (Data, URLResponse) {
+        try await session.data(for: apply(headers, to: request), delegate: RedirectDelegate(headers: headers))
     }
 
     /// Headers already set by the app (Authorization, Content-Type) always win.
@@ -61,6 +65,32 @@ struct CustomHeader: Identifiable {
             result.setValue(value, forHTTPHeaderField: name)
         }
         return result
+    }
+
+    /// True for the same origin, or its upgrade from HTTP to HTTPS on default ports.
+    static func keepsHeaders(from original: URL?, to redirected: URL?) -> Bool {
+        guard let original, let redirected,
+              let host = original.host?.lowercased(), host == redirected.host?.lowercased(),
+              let oldScheme = original.scheme?.lowercased(), let newScheme = redirected.scheme?.lowercased() else { return false }
+        let defaultPorts = ["http": 80, "https": 443]
+        let oldPort = original.port ?? defaultPorts[oldScheme], newPort = redirected.port ?? defaultPorts[newScheme]
+        if oldScheme == newScheme { return oldPort == newPort }
+        return oldScheme == "http" && newScheme == "https" && oldPort == 80 && newPort == 443
+    }
+
+    /// Follows redirects, but keeps custom headers away from other servers.
+    private final class RedirectDelegate: NSObject, URLSessionTaskDelegate {
+        private let headers: [String: String]
+
+        init(headers: [String: String]) { self.headers = headers }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? {
+            guard !CustomHeader.keepsHeaders(from: task.originalRequest?.url, to: request.url) else { return request }
+            var result = request
+            for name in headers.keys { result.setValue(nil, forHTTPHeaderField: name) }
+            return result
+        }
     }
 }
 

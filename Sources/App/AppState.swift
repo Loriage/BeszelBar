@@ -170,7 +170,7 @@ final class AppState {
         saveCustomHeaders(for: instance)
         var stored = instance
         stored.credential = ""
-        stored.customHeaders = [:]
+        stored.customHeaders = nil
         instances.append(stored)
         if selectedInstance == nil { selectedInstance = stored }
         saveInstances()
@@ -190,7 +190,7 @@ final class AppState {
         refresh()
     }
 
-    /// An empty credential keeps the saved one; custom headers are always replaced.
+    /// An empty credential or nil custom headers keep the saved ones.
     func updateInstance(_ instance: Instance) {
         guard let index = instances.firstIndex(where: { $0.id == instance.id }) else { return }
         if !instance.credential.isEmpty {
@@ -202,7 +202,7 @@ final class AppState {
         hubSnapshots[instance.id] = nil
         var stored = instance
         stored.credential = ""
-        stored.customHeaders = [:]
+        stored.customHeaders = nil
         instances[index] = stored
         if selectedInstance?.id == instance.id { selectedInstance = stored }
         connectionRevision += 1
@@ -214,7 +214,7 @@ final class AppState {
         var result = instance
         result.credential = credentials.loadCredential(for: instance.id.uuidString) ?? ""
         result.customHeaders = credentials.loadCredential(for: headersAccount(for: instance))
-            .flatMap { try? JSONDecoder().decode([String: String].self, from: Data($0.utf8)) } ?? [:]
+            .flatMap { try? JSONDecoder().decode([String: String].self, from: Data($0.utf8)) }
         return result
     }
 
@@ -222,8 +222,9 @@ final class AppState {
     private func headersAccount(for instance: Instance) -> String { "\(instance.id.uuidString).headers" }
 
     private func saveCustomHeaders(for instance: Instance) {
+        guard let headers = instance.customHeaders else { return }
         let account = headersAccount(for: instance)
-        if !instance.customHeaders.isEmpty, let data = try? JSONEncoder().encode(instance.customHeaders) {
+        if !headers.isEmpty, let data = try? JSONEncoder().encode(headers) {
             credentials.saveCredential(String(decoding: data, as: UTF8.self), for: account)
         } else if credentials.loadCredential(for: account) != nil {
             credentials.deleteCredential(for: account)
@@ -260,10 +261,11 @@ struct Instance: Identifiable, Codable, Equatable, Hashable {
     var email: String
     var credential: String
     var fallbackURL: String
-    var customHeaders: [String: String]
+    /// Nil when not loaded from the credential store, or when there are none.
+    var customHeaders: [String: String]?
 
     init(id: UUID = UUID(), name: String, url: String, email: String, credential: String, fallbackURL: String = "",
-         customHeaders: [String: String] = [:]) {
+         customHeaders: [String: String]? = nil) {
         self.id = id
         self.name = name
         self.url = url
@@ -284,7 +286,6 @@ struct Instance: Identifiable, Codable, Equatable, Hashable {
         url = try container.decode(String.self, forKey: .url)
         email = try container.decode(String.self, forKey: .email)
         credential = ""
-        customHeaders = [:]
         fallbackURL = try container.decodeIfPresent(String.self, forKey: .fallbackURL) ?? ""
     }
 

@@ -108,6 +108,8 @@ final class HubConnectionTests: XCTestCase {
             CustomHeader(name: "X-Name\r\nInjected", value: "a"),
             CustomHeader(name: "X-Value", value: "a\r\nInjected: b"),
             CustomHeader(name: "X-Line", value: "a\nb"),
+            CustomHeader(name: "X-Empty", value: " "),
+            CustomHeader(name: "authorization", value: "Basic custom"),
             CustomHeader(name: "HOST", value: "other.example"),
             CustomHeader(name: "content-length", value: "1")
         ])
@@ -124,6 +126,21 @@ final class HubConnectionTests: XCTestCase {
         XCTAssertEqual(result.value(forHTTPHeaderField: "X-Proxy"), "secret")
     }
 
+    func testRedirectsKeepCustomHeadersOnlyOnTheSameServer() {
+        func keeps(_ original: String, _ redirected: String) -> Bool {
+            CustomHeader.keepsHeaders(from: URL(string: original), to: URL(string: redirected))
+        }
+        XCTAssertTrue(keeps("https://hub.example/api", "https://HUB.example:443/login"))
+        XCTAssertTrue(keeps("http://hub.example:8090/api", "http://hub.example:8090/other"))
+        XCTAssertTrue(keeps("http://hub.example/api", "https://hub.example/api"))
+        XCTAssertFalse(keeps("https://hub.example/api", "https://login.example/api"))
+        XCTAssertFalse(keeps("https://hub.example/api", "https://sub.hub.example/api"))
+        XCTAssertFalse(keeps("https://hub.example/api", "https://hub.example:8443/api"))
+        XCTAssertFalse(keeps("http://hub.example:8090/api", "https://hub.example/api"))
+        XCTAssertFalse(keeps("https://hub.example/api", "http://hub.example/api"))
+        XCTAssertFalse(CustomHeader.keepsHeaders(from: nil, to: URL(string: "https://hub.example")))
+    }
+
     func testURLValidationAndBackwardsCompatibleStorage() throws {
         XCTAssertEqual(HubURL.normalized(" https://example.com/beszel/// \n"), "https://example.com/beszel")
         XCTAssertTrue(HubURL.isValidFallback(""))
@@ -133,7 +150,7 @@ final class HubConnectionTests: XCTestCase {
         let oldData = Data(#"{"id":"12345678-1234-1234-1234-123456789012","name":"Hub","url":"http://local.example","email":"test@example.com"}"#.utf8)
         var instance = try JSONDecoder().decode(Instance.self, from: oldData)
         XCTAssertEqual(instance.fallbackURL, "")
-        XCTAssertEqual(instance.customHeaders, [:])
+        XCTAssertNil(instance.customHeaders)
         instance.fallbackURL = secondary
         instance.credential = "must-not-be-stored"
         instance.customHeaders = ["X-Proxy": "header-secret"]

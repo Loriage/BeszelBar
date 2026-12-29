@@ -69,6 +69,7 @@ final class APITests: XCTestCase {
                 XCTAssertEqual(request.value(forHTTPHeaderField: "CF-Access-Client-Secret"), "secret")
                 XCTAssertNotEqual(request.value(forHTTPHeaderField: "Host"), "other.example")
             }
+            XCTAssertNil(requests[0].value(forHTTPHeaderField: "Authorization"))
             if credential == jwt {
                 XCTAssertEqual(requests[2].value(forHTTPHeaderField: "Authorization"), "Bearer " + jwt)
             } else {

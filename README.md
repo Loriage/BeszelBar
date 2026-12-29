@@ -70,7 +70,7 @@ If an authenticating proxy protects your hub, add the headers it expects under *
 - `CF-Access-Client-Id`
 - `CF-Access-Client-Secret`
 
-The headers are stored in the macOS Keychain and sent with every request to that hub, **including requests to its secondary URL**. Headers set by BeszelBar itself, such as `Authorization`, take precedence.
+The headers are stored in the macOS Keychain and sent with every request to that hub, **including requests to its secondary URL**. If either URL starts with `http://`, the headers are sent to it in clear text. `Authorization`, `Host` and `Content-Length` cannot be used, because BeszelBar sets them itself.
 
 ## Requirements
 

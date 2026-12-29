@@ -55,12 +55,16 @@ actor BeszelAPIService: BeszelServing {
             let config = URLSessionConfiguration.default
             config.timeoutIntervalForRequest = 15
             config.timeoutIntervalForResource = 30
+            // Keep tokens, custom headers and proxy cookies out of shared files on disk.
+            config.urlCache = nil
+            config.httpCookieStorage = nil
+            config.httpShouldSetCookies = false
             configuredSession = URLSession(configuration: config)
         }
         // Applied last, so probes and requests rebased to the secondary URL are covered too.
-        let customHeaders = CustomHeader.normalized(CustomHeader.list(instance.customHeaders))
+        let customHeaders = CustomHeader.normalized(CustomHeader.list(instance.customHeaders ?? [:]))
         self.connection = HubConnection(baseURL: normalized.url, fallbackURL: normalized.fallbackURL) { request in
-            try await configuredSession.data(for: CustomHeader.apply(customHeaders, to: request))
+            try await CustomHeader.send(request, adding: customHeaders, in: configuredSession)
         }
     }
 

@@ -4344,7 +4344,7 @@
         }
       }
     },
-    "Sent with every request to this hub, for example to pass Cloudflare Access or another reverse proxy." : {
+    "Sent with every request to this hub, e.g. for Cloudflare Access." : {
 
     },
     "Settings" : {

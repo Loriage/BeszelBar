@@ -223,14 +223,14 @@ struct InstanceRow: View {
 private struct CustomHeadersSection: View {
     @Binding var headers: [CustomHeader]
 
-    static let errorMessage = "Enter valid custom headers, without repeated names, line breaks, Host or Content-Length."
+    static let errorMessage = "Enter a valid name and a value for each custom header. Names cannot repeat, or be Authorization, Host or Content-Length."
 
     var body: some View {
         Section {
-            ForEach($headers) { $header in
+            ForEach(headers) { header in
                 HStack {
-                    TextField("Header name", text: $header.name, prompt: Text("Header name"))
-                    SecureField("Value", text: $header.value, prompt: Text("Value"))
+                    TextField("Header name", text: text(\.name, of: header.id), prompt: Text("Header name"))
+                    SecureField("Value", text: text(\.value, of: header.id), prompt: Text("Value"))
                     Button {
                         headers.removeAll { $0.id == header.id }
                     } label: {
@@ -245,8 +245,21 @@ private struct CustomHeadersSection: View {
             }
             Button("Add Header") { headers.append(CustomHeader()) }
         } header: {
-            Text("Custom HTTP Headers")
-                .help("Sent with every request to this hub, for example to pass Cloudflare Access or another reverse proxy.")
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Custom HTTP Headers")
+                Text("Sent with every request to this hub, e.g. for Cloudflare Access.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    // Looked up by id: a removed row's field can still read or write its binding.
+    private func text(_ field: WritableKeyPath<CustomHeader, String>, of id: UUID) -> Binding<String> {
+        Binding {
+            headers.first { $0.id == id }?[keyPath: field] ?? ""
+        } set: { value in
+            guard let index = headers.firstIndex(where: { $0.id == id }) else { return }
+            headers[index][keyPath: field] = value
         }
     }
 
@@ -341,7 +354,7 @@ struct AddHubSheet: View {
             }
             .padding()
         }
-        .frame(width: 450, height: customHeaders.isEmpty ? 510 : 590)
+        .frame(width: 450, height: customHeaders.isEmpty ? 525 : 605)
         .onDisappear { saveTask?.cancel() }
     }
 
@@ -406,6 +419,7 @@ struct EditHubSheet: View {
     @State private var email: String
     @State private var password: String
     @State private var customHeaders: [CustomHeader]
+    @State private var savedHeaders: [String: String]
     @State private var isLoading = false
     @State private var saveTask: Task<Void, Never>?
     @State private var errorMessage: String?
@@ -419,7 +433,8 @@ struct EditHubSheet: View {
         _fallbackURL = State(initialValue: instance.fallbackURL)
         _email = State(initialValue: instance.email)
         _password = State(initialValue: saved.credential)
-        _customHeaders = State(initialValue: CustomHeader.list(saved.customHeaders))
+        _customHeaders = State(initialValue: CustomHeader.list(saved.customHeaders ?? [:]))
+        _savedHeaders = State(initialValue: saved.customHeaders ?? [:])
     }
 
     var body: some View {
@@ -489,7 +504,7 @@ struct EditHubSheet: View {
             }
             .padding()
         }
-        .frame(width: 450, height: customHeaders.isEmpty ? 530 : 610)
+        .frame(width: 450, height: customHeaders.isEmpty ? 545 : 625)
         .onDisappear { saveTask?.cancel() }
     }
 
@@ -509,6 +524,8 @@ struct EditHubSheet: View {
             isLoading = false
             return
         }
+        // Unchanged headers stay as stored, even if the Keychain could not be read.
+        let changedHeaders = headers == savedHeaders ? nil : headers
 
         saveTask = Task {
             do {
@@ -518,7 +535,7 @@ struct EditHubSheet: View {
                     email: email,
                     credential: password.isEmpty ? appState.instanceWithCredential(instance).credential : password,
                     fallbackURL: cleanFallbackURL,
-                    customHeaders: headers
+                    customHeaders: changedHeaders ?? appState.instanceWithCredential(instance).customHeaders
                 )
 
                 let service = BeszelAPIService(instance: testInstance)
@@ -531,7 +548,7 @@ struct EditHubSheet: View {
                     updated.url = cleanURL
                     updated.fallbackURL = cleanFallbackURL
                     updated.email = email
-                    updated.customHeaders = headers
+                    updated.customHeaders = changedHeaders
                     if !password.isEmpty {
                         updated.credential = password
                     }
@@ -678,9 +695,9 @@ private struct SystemPermissionsSettings: View {
             // Health requests require no credentials and do not change hub data, but
             // a reverse proxy in front of the hub may still need its custom headers.
             var headers: [URL: [String: String]] = [:]
-            for instance in appState.instances.map(appState.instanceWithCredential) {
+            for instance in appState.instances.map({ appState.instanceWithCredential($0) }) {
                 for url in [instance.url, instance.fallbackURL].compactMap(HubURL.baseURL) {
-                    headers[url, default: [:]].merge(instance.customHeaders) { first, _ in first }
+                    headers[url, default: [:]].merge(instance.customHeaders ?? [:]) { first, _ in first }
                 }
             }
             let configuration = URLSessionConfiguration.ephemeral
@@ -693,7 +710,7 @@ private struct SystemPermissionsSettings: View {
                 let request = URLRequest(url: url.appendingPathComponent("api/health"),
                     cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
                 do {
-                    _ = try await session.data(for: CustomHeader.apply(headers[url] ?? [:], to: request))
+                    _ = try await CustomHeader.send(request, adding: headers[url] ?? [:], in: session)
                 } catch {
                     allReachable = false
                 }
