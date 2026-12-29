@@ -57,8 +57,10 @@ actor BeszelAPIService: BeszelServing {
             config.timeoutIntervalForResource = 30
             configuredSession = URLSession(configuration: config)
         }
+        // Applied last, so probes and requests rebased to the secondary URL are covered too.
+        let customHeaders = CustomHeader.normalized(CustomHeader.list(instance.customHeaders))
         self.connection = HubConnection(baseURL: normalized.url, fallbackURL: normalized.fallbackURL) { request in
-            try await configuredSession.data(for: request)
+            try await configuredSession.data(for: CustomHeader.apply(customHeaders, to: request))
         }
     }
 

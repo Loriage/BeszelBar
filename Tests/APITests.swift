@@ -35,6 +35,48 @@ final class APITests: XCTestCase {
         XCTAssertTrue(filter.contains("type = '20m'"))
         XCTAssertTrue(filter.contains("created >="))
     }
+
+    func testCustomHeadersReachEveryRequestIncludingProbesAndFallback() async throws {
+        let jwt = "eyJ.test.jwt"
+        for credential in ["password", jwt] {
+            let recorder = RequestRecorder()
+            StubURLProtocol.handler = { request in
+                recorder.append(request)
+                if request.url!.host == "lan.example" { throw URLError(.cannotConnectToHost) }
+                if request.url!.path.contains("/users/auth-") { return Data(#"{"token":"test-token"}"#.utf8) }
+                return Data(#"{"page":1,"perPage":500,"totalPages":1,"totalItems":0,"items":[]}"#.utf8)
+            }
+            defer { StubURLProtocol.handler = nil }
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.protocolClasses = [StubURLProtocol.self]
+            let session = URLSession(configuration: configuration)
+            defer { session.invalidateAndCancel() }
+            let service = BeszelAPIService(instance: Instance(
+                name: "Hub", url: "http://lan.example", email: "test@example.com", credential: credential,
+                fallbackURL: "https://remote.example",
+                customHeaders: ["CF-Access-Client-Id": "id", "CF-Access-Client-Secret": "secret",
+                                "authorization": "custom", "content-type": "text/plain", "Host": "other.example"]), session: session)
+            _ = try await service.fetchSystems()
+
+            let requests = recorder.requests
+            let login = credential == jwt ? "/api/collections/users/auth-refresh" : "/api/collections/users/auth-with-password"
+            XCTAssertEqual(requests.map { $0.url!.host! + $0.url!.path }, [
+                "lan.example/api/health", "remote.example/api/health", "remote.example" + login,
+                "remote.example/api/collections/systems/records"
+            ])
+            for request in requests {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "CF-Access-Client-Id"), "id")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "CF-Access-Client-Secret"), "secret")
+                XCTAssertNotEqual(request.value(forHTTPHeaderField: "Host"), "other.example")
+            }
+            if credential == jwt {
+                XCTAssertEqual(requests[2].value(forHTTPHeaderField: "Authorization"), "Bearer " + jwt)
+            } else {
+                XCTAssertEqual(requests[2].value(forHTTPHeaderField: "Content-Type"), "application/json")
+            }
+            XCTAssertEqual(requests[3].value(forHTTPHeaderField: "Authorization"), "Bearer test-token")
+        }
+    }
 }
 
 private final class RequestRecorder: @unchecked Sendable {

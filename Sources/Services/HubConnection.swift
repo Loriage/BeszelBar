@@ -24,6 +24,46 @@ enum HubURL {
     }
 }
 
+/// A header the user adds to every request for one hub, e.g. for Cloudflare Access.
+struct CustomHeader: Identifiable {
+    let id = UUID()
+    var name = ""
+    var value = ""
+
+    // Set by URLSession for each address; a custom value would break the request.
+    private static let reservedNames: Set<String> = ["host", "content-length"]
+    private static let nameCharacters = CharacterSet(charactersIn:
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$%&'*+-.^_`|~")
+
+    static func list(_ headers: [String: String]) -> [CustomHeader] {
+        headers.sorted { $0.key < $1.key }.map { CustomHeader(name: $0.key, value: $0.value) }
+    }
+
+    /// Drops unusable headers, and names repeated with a different case.
+    static func normalized(_ headers: [CustomHeader]) -> [String: String] {
+        var seen = reservedNames
+        var result: [String: String] = [:]
+        for header in headers {
+            let name = header.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = header.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, name.unicodeScalars.allSatisfy(nameCharacters.contains),
+                  value.rangeOfCharacter(from: .controlCharacters) == nil,
+                  seen.insert(name.lowercased()).inserted else { continue }
+            result[name] = value
+        }
+        return result
+    }
+
+    /// Headers already set by the app (Authorization, Content-Type) always win.
+    static func apply(_ headers: [String: String], to request: URLRequest) -> URLRequest {
+        var result = request
+        for (name, value) in headers where request.value(forHTTPHeaderField: name) == nil {
+            result.setValue(value, forHTTPHeaderField: name)
+        }
+        return result
+    }
+}
+
 /// One hub, two explicitly configured addresses, and the same security-configured
 /// session. Only connectivity failures can select the alternate address.
 actor HubConnection {

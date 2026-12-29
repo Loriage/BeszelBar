@@ -63,6 +63,15 @@ The primary address is preferred. After a connection failure, the secondary addr
 
 BeszelBar supports both password and JWT token authentication. Tokens are automatically refreshed when needed.
 
+### Hubs behind Cloudflare Access or a reverse proxy
+
+If an authenticating proxy protects your hub, add the headers it expects under **Custom HTTP Headers** when adding or editing the hub. For Cloudflare Access, create a service token, allow it with a **Service Auth** policy, and add:
+
+- `CF-Access-Client-Id`
+- `CF-Access-Client-Secret`
+
+The headers are stored in the macOS Keychain and sent with every request to that hub, **including requests to its secondary URL**. Headers set by BeszelBar itself, such as `Authorization`, take precedence.
+
 ## Requirements
 
 - macOS 14.0 (Sonoma) or later

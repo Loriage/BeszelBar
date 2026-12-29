@@ -98,6 +98,32 @@ final class HubConnectionTests: XCTestCase {
         XCTAssertTrue(requests.isEmpty)
     }
 
+    func testCustomHeadersDropInvalidAndRepeatedNames() {
+        let headers = CustomHeader.normalized([
+            CustomHeader(name: " CF-Access-Client-Id ", value: "id\n"),
+            CustomHeader(name: "cf-access-client-id", value: "repeated"),
+            CustomHeader(name: " ", value: "empty"),
+            CustomHeader(name: "X Space", value: "a"),
+            CustomHeader(name: "X-Colon:", value: "a"),
+            CustomHeader(name: "X-Name\r\nInjected", value: "a"),
+            CustomHeader(name: "X-Value", value: "a\r\nInjected: b"),
+            CustomHeader(name: "X-Line", value: "a\nb"),
+            CustomHeader(name: "HOST", value: "other.example"),
+            CustomHeader(name: "content-length", value: "1")
+        ])
+        XCTAssertEqual(headers, ["CF-Access-Client-Id": "id"])
+    }
+
+    func testCustomHeadersNeverReplaceAppHeaders() {
+        var request = URLRequest(url: URL(string: primary + "/api/health")!)
+        request.setValue("Bearer app", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let result = CustomHeader.apply(["authorization": "Basic custom", "CONTENT-TYPE": "text/plain", "X-Proxy": "secret"], to: request)
+        XCTAssertEqual(result.value(forHTTPHeaderField: "Authorization"), "Bearer app")
+        XCTAssertEqual(result.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        XCTAssertEqual(result.value(forHTTPHeaderField: "X-Proxy"), "secret")
+    }
+
     func testURLValidationAndBackwardsCompatibleStorage() throws {
         XCTAssertEqual(HubURL.normalized(" https://example.com/beszel/// \n"), "https://example.com/beszel")
         XCTAssertTrue(HubURL.isValidFallback(""))
@@ -107,10 +133,13 @@ final class HubConnectionTests: XCTestCase {
         let oldData = Data(#"{"id":"12345678-1234-1234-1234-123456789012","name":"Hub","url":"http://local.example","email":"test@example.com"}"#.utf8)
         var instance = try JSONDecoder().decode(Instance.self, from: oldData)
         XCTAssertEqual(instance.fallbackURL, "")
+        XCTAssertEqual(instance.customHeaders, [:])
         instance.fallbackURL = secondary
         instance.credential = "must-not-be-stored"
+        instance.customHeaders = ["X-Proxy": "header-secret"]
         let data = try JSONEncoder().encode(instance)
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains(instance.credential))
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("header-secret"))
         XCTAssertEqual(try JSONDecoder().decode(Instance.self, from: data).fallbackURL, secondary)
     }
 }

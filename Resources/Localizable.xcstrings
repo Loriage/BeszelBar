@@ -382,6 +382,22 @@
     "Add Beszel Hub" : {
 
     },
+    "Add Header" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add Header"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajouter un en-tête"
+          }
+        }
+      }
+    },
     "Add Hub" : {
 
     },
@@ -2735,6 +2751,22 @@
         }
       }
     },
+    "Custom HTTP Headers" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Custom HTTP Headers"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En-têtes HTTP personnalisés"
+          }
+        }
+      }
+    },
     "Date" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -2980,6 +3012,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "GPU"
+          }
+        }
+      }
+    },
+    "Header name" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Header name"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nom de l’en-tête"
           }
         }
       }
@@ -4175,6 +4223,9 @@
         }
       }
     },
+    "Remove Header" : {
+
+    },
     "Retry" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -4292,6 +4343,9 @@
           }
         }
       }
+    },
+    "Sent with every request to this hub, for example to pass Cloudflare Access or another reverse proxy." : {
+
     },
     "Settings" : {
       "extractionState" : "stale",
